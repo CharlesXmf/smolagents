@@ -481,6 +481,54 @@ class TestAgent:
         )
         assert "Remember this" in agent.task
 
+    def test_continued_run_does_not_overwrite_updated_additional_args(self):
+        """Regression for huggingface/smolagents#3143.
+
+        `additional_args` seed executor variables when provided. A continued run
+        (`reset=False`) must not re-apply stale stored additional_args over values
+        the previous run already updated. Passing additional_args again on a later
+        call updates only those keys (explicit new values are intended). `reset=True`
+        is a fresh run and re-seeds the executor from `agent.state`.
+        """
+
+        class ScriptedCodeModel(Model):
+            def __init__(self, code_snippets):
+                self.code_snippets = iter(code_snippets)
+
+            def generate(self, messages, stop_sequences=None):
+                code = next(self.code_snippets)
+                return ChatMessage(
+                    role=MessageRole.ASSISTANT,
+                    content=f"<code>\n{code}\n</code>",
+                )
+
+        deduct_and_return = "remaining_budget = remaining_budget - {amount}\nfinal_answer(remaining_budget)"
+        agent = CodeAgent(
+            tools=[],
+            model=ScriptedCodeModel(
+                [
+                    deduct_and_return.format(amount=40),
+                    deduct_and_return.format(amount=10),
+                    deduct_and_return.format(amount=5),
+                    deduct_and_return.format(amount=1),
+                ]
+            ),
+        )
+
+        assert agent.run("Deduct 40.", additional_args={"remaining_budget": 100}) == 60
+        assert agent.python_executor.state["remaining_budget"] == 60
+
+        assert agent.run("Deduct 10.", reset=False) == 50
+        assert agent.python_executor.state["remaining_budget"] == 50
+
+        # Explicit additional_args on a continued run update only the provided keys.
+        assert agent.run("Deduct 5.", reset=False, additional_args={"remaining_budget": 30}) == 25
+        assert agent.python_executor.state["remaining_budget"] == 25
+
+        # Fresh run re-seeds remaining_budget from agent.state (last explicit additional_args was 30).
+        assert agent.run("Deduct 1.", reset=True) == 29
+        assert agent.python_executor.state["remaining_budget"] == 29
+
     def test_reset_conversations(self):
         agent = CodeAgent(tools=[PythonInterpreterTool()], model=FakeCodeModel())
         output = agent.run("What is 2 multiplied by 3.6452?", reset=True)

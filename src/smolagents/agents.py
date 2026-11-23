@@ -456,6 +456,7 @@ class MultiStepAgent(ABC):
             reset (`bool`): Whether to reset the conversation or keep it going from previous run.
             images (`list[PIL.Image.Image]`, *optional*): Image(s) objects.
             additional_args (`dict`, *optional*): Any other variables that you want to pass to the agent run, for instance images or dataframes. Give them clear names!
+                On a continued run (`reset=False`), only arguments passed to this call are sent to the Python executor, so values updated by a previous run are preserved. A fresh run (`reset=True`) re-seeds the executor from `agent.state`.
             max_steps (`int`, *optional*): Maximum number of steps the agent can take to solve the task. if not provided, will use the agent's default value.
             return_full_result (`bool`, *optional*): Whether to return the full [`RunResult`] object or just the final answer output.
                 If `None` (default), the agent's `self.return_full_result` setting is used.
@@ -490,7 +491,12 @@ You have been provided with these additional arguments, that you can access dire
         self.memory.steps.append(TaskStep(task=self.task, task_images=images))
 
         if getattr(self, "python_executor", None):
-            self.python_executor.send_variables(variables=self.state)
+            # `self.state` keeps the original additional_args. Re-sending it on every
+            # run would overwrite executor variables that a previous run already updated
+            # (see #3143). Seed from the full state on a fresh run; on a continued run,
+            # send only arguments provided now.
+            variables_to_send = self.state if reset else (additional_args or {})
+            self.python_executor.send_variables(variables=variables_to_send)
             self.python_executor.send_tools({**self.tools, **self.managed_agents})
 
         if stream:
