@@ -1158,9 +1158,16 @@ def tool(tool_function: Callable) -> Tool:
     # Get the signature parameters of the tool function
     sig = inspect.signature(tool_function)
     # - Add "self" as first parameter to tool_function signature
-    new_sig = sig.replace(
-        parameters=[inspect.Parameter("self", inspect.Parameter.POSITIONAL_OR_KEYWORD)] + list(sig.parameters.values())
+    # Inject self as POSITIONAL_ONLY when the wrapped function has a positional-only
+    # parameter: inspect.Signature rejects POSITIONAL_OR_KEYWORD before POSITIONAL_ONLY.
+    # Keep POSITIONAL_OR_KEYWORD otherwise so generated forward source stays unchanged.
+    parameters = list(sig.parameters.values())
+    self_kind = (
+        inspect.Parameter.POSITIONAL_ONLY
+        if any(parameter.kind is inspect.Parameter.POSITIONAL_ONLY for parameter in parameters)
+        else inspect.Parameter.POSITIONAL_OR_KEYWORD
     )
+    new_sig = sig.replace(parameters=[inspect.Parameter("self", self_kind)] + parameters)
     # - Set the signature of the forward method
     SimpleTool.forward.__signature__ = new_sig
 
